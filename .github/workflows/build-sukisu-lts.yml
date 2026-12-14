@@ -126,7 +126,9 @@ jobs:
           ref: ${{ inputs.sukisu_ref }}
           path: SukiSU-Nova
           fetch-depth: 1
-          sparse-checkout: kernel
+          sparse-checkout: |
+            kernel
+            uapi
 
       - name: Checkout pinned out-of-tree modules
         uses: actions/checkout@v4
@@ -293,6 +295,12 @@ jobs:
             KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
             CLANG_MLGO_INLINER_MODEL=arm64-mixed \
             'RUSTFLAGS_ashmem.o=-A unreachable_code' \
+            security/selinux/built-in.a \
+            drivers/kernelsu/
+          make -C ack-6.18-lts O="$PWD/out-kernel" -j"$(nproc)" \
+            KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
+            CLANG_MLGO_INLINER_MODEL=arm64-mixed \
+            'RUSTFLAGS_ashmem.o=-A unreachable_code' \
             Image modules
           make -C ack-6.18-lts O="$PWD/out-kernel" \
             INSTALL_MOD_PATH="$PWD/stage-intree" INSTALL_MOD_STRIP=1 modules_install
@@ -397,8 +405,14 @@ jobs:
             echo "sukisu_ksud_sha256=${SUKISU_KSUD_SHA256}"
             echo "zip_sha256=$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')"
           } > "$PWD/out/BUILD-INFO.txt"
-          sha256sum "${{ steps.pack.outputs.zip }}" \
-            "tools-bin/${SUKISU_MANAGER_FILE}" > "$PWD/out/SHA256SUMS.txt"
+          {
+            printf '%s  %s\n' \
+              "$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')" \
+              "$(basename "${{ steps.pack.outputs.zip }}")"
+            printf '%s  %s\n' \
+              "$(sha256sum "tools-bin/${SUKISU_MANAGER_FILE}" | awk '{print $1}')" \
+              "${SUKISU_MANAGER_FILE}"
+          } > "$PWD/out/SHA256SUMS.txt"
 
       - name: Upload LTS AK3 package and manager
         id: upload
@@ -414,8 +428,8 @@ jobs:
           retention-days: 30
 
       - name: Save LTS ccache
-        if: steps.lts-ccache.outputs.cache-hit != 'true'
+        if: always() && steps.lts-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ${{ steps.lts-ccache.outputs.cache-primary-key }}
+          key: ${{ steps.lts-ccache.outputs.cache-primary-key }}-${{ github.run_id }}-${{ github.run_attempt }}

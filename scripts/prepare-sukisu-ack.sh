@@ -26,6 +26,13 @@ rm -rf "$ACK_DIR/drivers/kernelsu" "$ACK_DIR/BakaSU"
 # the drivers/Makefile and drivers/Kconfig entries that point at this path.
 cp -a "$SUKISU_DIR/kernel" "$ACK_DIR/drivers/kernelsu"
 
+# SukiSU-Nova's kernel/include/uapi is a symlink to the repository-level
+# uapi/ directory.  The ACK tree stores the driver at drivers/kernelsu, so
+# replace that link with a real copy of the UAPI headers.
+rm -rf "$ACK_DIR/drivers/kernelsu/include/uapi"
+mkdir -p "$ACK_DIR/drivers/kernelsu/include/uapi"
+cp -a "$SUKISU_DIR/uapi/." "$ACK_DIR/drivers/kernelsu/include/uapi/"
+
 for patch in "$PATCHES_DIR"/0*.patch; do
   test -f "$patch"
   echo "Applying $(basename "$patch")"
@@ -41,6 +48,7 @@ sed -i 's|#define TRACE_INCLUDE_PATH /root/meizu20/.*|#define TRACE_INCLUDE_PATH
 test ! -e "$ACK_DIR/BakaSU"
 test -d "$ACK_DIR/drivers/kernelsu"
 test ! -L "$ACK_DIR/drivers/kernelsu"
+test -f "$ACK_DIR/drivers/kernelsu/include/uapi/app_profile.h"
 grep -Fq '"nlmsg_readpriv", "nlmsg_getneigh", "nlmsg"' \
   "$ACK_DIR/security/selinux/include/classmap.h"
 grep -Fq 'selinux_nlmsg_init' "$ACK_DIR/security/selinux/nlmsgtab.c"
