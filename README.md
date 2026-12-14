@@ -7,6 +7,18 @@ This branch builds only the ACK 6.18-lts AK3 package.  It is based on the
 Meizu 20 partition layout, device modules, fastmod loader and runtime payload
 layout.
 
+## Latest validated build
+
+- Successful GitHub Actions run:
+  <https://github.com/z17520/meizu20-kernel-6.18-afnetlink-sukisu/actions/runs/49403519018>
+  (workflow commit `057a8199f027e83ecfe792bb892a1167ff6475a8`).
+- Kernel release: `6.18.67-4k-g75ebc8115ac5`.
+- AK3 SHA256:
+  `475cbc779564b3d92de7718f8027efc938b466dee6ef6175f43d3b3d9640c22b`.
+- Actions build and checks passed; the downloaded package was independently
+  checked with Python scripts on the originating workstation.  It has **not**
+  been flashed or booted on a device.
+
 ## Changes in this downstream
 
 - **Root manager**: BakaSU is removed from the kernel tree and replaced with
