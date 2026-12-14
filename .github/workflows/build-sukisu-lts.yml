@@ -250,6 +250,28 @@ jobs:
           } >> "$GITHUB_ENV"
           ccache -z
 
+      - name: Add swap headroom and print runner resources
+        run: |
+          set -e
+          echo "vCPU: $(nproc)"
+          free -h
+          if [ ! -f /swapfile ]; then
+            if sudo fallocate -l 4G /swapfile 2>/dev/null; then
+              if sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null; then
+                if ! sudo swapon /swapfile; then
+                  echo "swapon failed; continuing without extra swap"
+                  sudo rm -f /swapfile
+                fi
+              else
+                echo "swap preparation failed; continuing without extra swap"
+                sudo rm -f /swapfile
+              fi
+            else
+              echo "could not allocate swap file; continuing without extra swap"
+            fi
+          fi
+          free -h
+
       - name: Mount a short workspace path for Kbuild
         run: |
           sudo mkdir -p "$BUILD_ROOT"
@@ -265,6 +287,7 @@ jobs:
           make -C ack-6.18-lts O="$PWD/out-kernel" gki_defconfig m2381_lts.config
           ./ack-6.18-lts/scripts/config --file out-kernel/.config -m CFG80211 -d ANDROID_BINDER_IPC_RUST
           ./ack-6.18-lts/scripts/config --file out-kernel/.config -d KPM
+          ./ack-6.18-lts/scripts/config --file out-kernel/.config -d DEBUG_INFO_BTF_MODULES
           make -C ack-6.18-lts O="$PWD/out-kernel" olddefconfig
 
           grep -Fxq 'CONFIG_KSU=y' out-kernel/.config
@@ -285,6 +308,7 @@ jobs:
           grep -Fxq 'CONFIG_ANDROID_BINDER_IPC=y' out-kernel/.config
           grep -Fxq 'CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y' out-kernel/.config
           grep -Fxq 'CONFIG_DEBUG_INFO_BTF=y' out-kernel/.config
+          grep -Fxq '# CONFIG_DEBUG_INFO_BTF_MODULES is not set' out-kernel/.config
           grep -Fxq 'CONFIG_WERROR=y' out-kernel/.config
 
           make -C ack-6.18-lts O="$PWD/out-kernel" \
@@ -437,7 +461,7 @@ jobs:
           retention-days: 30
 
       - name: Save LTS ccache
-        if: always() && steps.lts-ccache.outputs.cache-hit != 'true'
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: .ccache

@@ -23,6 +23,11 @@ layout.
 - **Out of scope in this build**: KPM, SUSFS and root-hiding options are not
   enabled.  `CONFIG_KPM=y` and the SukiSU SUSFS layer must be added in a
   separate, individually validated change.
+- **Module BTF**: `CONFIG_DEBUG_INFO_BTF_MODULES` is disabled so the private
+  two-core/8 GB GitHub-hosted runner does not run out of memory while
+  generating BTF for the large WLAN module.  `CONFIG_DEBUG_INFO_BTF=y`
+  (vmlinux BTF) is retained, and the SukiSU BTF lookup only reads vmlinux
+  BTF.
 
 Pinned inputs:
 
