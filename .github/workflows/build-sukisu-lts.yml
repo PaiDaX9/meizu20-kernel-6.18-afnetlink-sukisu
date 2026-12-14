@@ -291,11 +291,20 @@ jobs:
             INSTALL_HDR_PATH="$PWD/out-kernel/usr" headers_install
           test -f out-kernel/usr/include/linux/unistd.h
 
+          # Prepare generated headers, then smoke-build SELinux and the
+          # SukiSU driver before the expensive full image build.  These
+          # targets are intentionally serialized: the driver includes
+          # generated SELinux headers.
+          make -C ack-6.18-lts O="$PWD/out-kernel" modules_prepare
           make -C ack-6.18-lts O="$PWD/out-kernel" -j"$(nproc)" \
             KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
             CLANG_MLGO_INLINER_MODEL=arm64-mixed \
             'RUSTFLAGS_ashmem.o=-A unreachable_code' \
-            security/selinux/built-in.a \
+            security/selinux/built-in.a
+          make -C ack-6.18-lts O="$PWD/out-kernel" -j"$(nproc)" \
+            KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
+            CLANG_MLGO_INLINER_MODEL=arm64-mixed \
+            'RUSTFLAGS_ashmem.o=-A unreachable_code' \
             drivers/kernelsu/
           make -C ack-6.18-lts O="$PWD/out-kernel" -j"$(nproc)" \
             KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
