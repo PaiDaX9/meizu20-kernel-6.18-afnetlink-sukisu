@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the M2381 BakaSU LKM init_boot from the stock Flyme ramdisk.
+# Assemble the M2381 SukiSU-Nova LKM init_boot from the stock Flyme ramdisk.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then

@@ -1,0 +1,421 @@
+name: Build Meizu 20 LTS AK3 (SukiSU-Nova + AF_NETLINK)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ack_ref:
+        description: "Pinned ACK 6.18-lts commit"
+        required: true
+        default: "0acdc4db7584e1c5090d35e600c1101bef2f4a82"
+      modules_ref:
+        description: "Pinned out-of-tree modules commit"
+        required: true
+        default: "b858dff4067627ce596551b78de7c3795ae8dc0a"
+      sukisu_ref:
+        description: "Pinned SukiSU-Nova commit (v3.0.0)"
+        required: true
+        default: "c60f21b9e00e35e898f8d21e0612465b76b9beec"
+
+permissions:
+  contents: read
+
+env:
+  NDK_VER: android-ndk-r29
+  MKBOOTIMG_REF: d2bb0af5ba6d3198a3e99529c97eda1be0b5a093
+  BUILD_ROOT: /mnt/m2381
+  KBUILD_BUILD_USER: "build-user"
+  KBUILD_BUILD_HOST: "build-host"
+  CCACHE_COMPRESS: "true"
+  CCACHE_COMPRESSLEVEL: "1"
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  SUKISU_RELEASE_URL: "https://github.com/SukiSU-Nova/SukiSU-Nova/releases/download/v3.0.0"
+  SUKISU_MANAGER_FILE: "SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk"
+  SUKISU_MANAGER_SHA256: "1202adb835a64d8b3df703da7884a2966f8728c131cffb29fb5f48d31d81ac85"
+  SUKISU_KSUD_FILE: "ksud-aarch64-linux-android"
+  SUKISU_KSUD_SHA256: "61e81ce1d1508e2edbf9bcd2ec7bb5535bd4856f009509194f808631ae2e908f"
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+        with:
+          path: gki-build
+
+      - name: Cache userspace tools
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: tools-bin
+          key: m2381-sukisu-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VER }}-${{ env.SUKISU_MANAGER_FILE }}-${{ github.sha }}
+
+      - name: Cache Android NDK
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        id: ndk
+        uses: actions/cache@v4
+        with:
+          path: toolchain/${{ env.NDK_VER }}
+          key: ndk-${{ env.NDK_VER }}-v1
+
+      - name: Download Android NDK
+        if: steps.tools-cache.outputs.cache-hit != 'true' && steps.ndk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p toolchain
+          curl -fsSL "https://dl.google.com/android/repository/${NDK_VER}-linux.zip" -o ndk.zip
+          unzip -q ndk.zip -d toolchain
+          rm -f ndk.zip
+
+      - name: Build fastmod and fetch SukiSU-Nova userspace
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$PWD/toolchain/${NDK_VER}"
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          make -C gki-build/fastmod CC="$NDK_BIN/aarch64-linux-android33-clang"
+          install -Dm755 gki-build/fastmod/fastmod tools-bin/fastmod
+
+          curl -fL --retry 3 "${SUKISU_RELEASE_URL}/${SUKISU_KSUD_FILE}" -o tools-bin/ksud
+          echo "${SUKISU_KSUD_SHA256}  tools-bin/ksud" | sha256sum -c -
+
+          curl -fL --retry 3 "${SUKISU_RELEASE_URL}/${SUKISU_MANAGER_FILE}" \
+            -o "tools-bin/${SUKISU_MANAGER_FILE}"
+          echo "${SUKISU_MANAGER_SHA256}  tools-bin/${SUKISU_MANAGER_FILE}" | sha256sum -c -
+
+      - name: Upload userspace tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2381-sukisu-tools
+          path: tools-bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  build-lts:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CLANG_TAG: clang-r639965
+      CLANG_PREBUILT_REF: c85766b30cc6996057b3414cb30a8b2f0f98f75c
+      RUSTUP_TOOLCHAIN: "1.100.0"
+      KCFLAGS: -mtune=cortex-a715
+      KRUSTFLAGS: -Ztune-cpu=cortex-a715 -Cdebuginfo=1
+      THINLTO_IMPORT_LIMIT: "20"
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+        with:
+          path: gki-build
+
+      - name: Prepare host build dependencies and mkbootimg
+        run: bash gki-build/.github/scripts/prepare-ak3-host.sh cmake
+
+      - name: Checkout pinned ACK 6.18-lts kernel
+        uses: actions/checkout@v4
+        with:
+          repository: meizu20-m2381/android_kernel_meizu_m2381-ack-6.18-lts
+          ref: ${{ inputs.ack_ref }}
+          path: ack-6.18-lts
+          fetch-depth: 1
+
+      - name: Checkout SukiSU-Nova kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: ${{ inputs.sukisu_ref }}
+          path: SukiSU-Nova
+          fetch-depth: 1
+          sparse-checkout: kernel
+
+      - name: Checkout pinned out-of-tree modules
+        uses: actions/checkout@v4
+        with:
+          repository: meizu20-m2381/android_kernel_meizu_m2381-modules
+          ref: ${{ inputs.modules_ref }}
+          path: m2381-modules
+          fetch-depth: 1
+
+      - name: Checkout upstream AnyKernel3
+        uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          ref: "41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
+          path: AnyKernel3
+          fetch-depth: 1
+
+      - name: Download userspace tools
+        uses: actions/download-artifact@v4
+        with:
+          name: m2381-sukisu-tools
+          path: tools-bin
+
+      - name: Prepare ACK tree for SukiSU-Nova
+        run: |
+          set -euo pipefail
+          bash "$PWD/gki-build/scripts/prepare-sukisu-ack.sh" \
+            "$PWD/ack-6.18-lts" "$PWD/SukiSU-Nova" "$PWD/gki-build/patches"
+          chmod +x tools-bin/fastmod tools-bin/ksud
+
+      - name: Restore AOSP Clang (${{ env.CLANG_TAG }})
+        id: clang
+        uses: actions/cache/restore@v4
+        with:
+          path: toolchain/${{ env.CLANG_TAG }}
+          key: aosp-${{ env.CLANG_TAG }}-${{ env.CLANG_PREBUILT_REF }}-v1
+
+      - name: Download AOSP Clang
+        if: steps.clang.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          CLANG_DIR="toolchain/${CLANG_TAG}"
+          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/${CLANG_PREBUILT_REF}/${CLANG_TAG}.tar.gz"
+          mkdir -p "$CLANG_DIR"
+          for attempt in 1 2 3; do
+            if curl -fsSL "$CLANG_URL" | tar -xz -C "$CLANG_DIR"; then
+              "$CLANG_DIR/bin/clang" --version
+              exit 0
+            fi
+            sleep "$((attempt * 5))"
+          done
+          exit 1
+
+      - name: Cache AOSP Clang before building
+        if: steps.clang.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: toolchain/${{ env.CLANG_TAG }}
+          key: ${{ steps.clang.outputs.cache-primary-key }}
+
+      - name: Restore LTS host bindgen
+        id: lts-bindgen
+        uses: actions/cache@v4
+        with:
+          path: toolchain/lts-host
+          key: lts-bindgen-0.73.2-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Install the kernel Rust toolchain and bindings generator
+        run: |
+          echo "LIBCLANG_PATH=$PWD/toolchain/${CLANG_TAG}/lib" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --component rust-src --component rustfmt
+          if [ ! -x "$PWD/toolchain/lts-host/bin/bindgen" ]; then
+            cargo install --locked --version 0.73.2 --root "$PWD/toolchain/lts-host" bindgen-cli
+          fi
+          echo "$PWD/toolchain/lts-host/bin" >> "$GITHUB_PATH"
+
+      - name: Cache pahole v1.32
+        id: pahole-cache
+        uses: actions/cache@v4
+        with:
+          path: toolchain/pahole
+          key: pahole-v1.32-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Build pahole for LTS BTF generation
+        if: steps.pahole-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --branch v1.32 --depth=1 --recurse-submodules --shallow-submodules \
+            https://github.com/acmel/dwarves.git pahole-src
+          cmake -S pahole-src -B pahole-build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/toolchain/pahole"
+          cmake --build pahole-build --parallel "$(nproc)"
+          cmake --install pahole-build
+
+      - name: Add pahole to PATH
+        run: |
+          "$PWD/toolchain/pahole/bin/pahole" --version
+          echo "$PWD/toolchain/pahole/bin" >> "$GITHUB_PATH"
+
+      - name: Restore LTS ccache
+        id: lts-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-lts-sukisu-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CLANG_TAG }}-${{ inputs.ack_ref }}-${{ inputs.modules_ref }}-${{ inputs.sukisu_ref }}-${{ github.sha }}
+          restore-keys: |
+            ccache-lts-sukisu-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CLANG_TAG }}-${{ inputs.ack_ref }}-${{ inputs.modules_ref }}-${{ inputs.sukisu_ref }}-
+            ccache-lts-sukisu-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CLANG_TAG }}-
+
+      - name: Setup LTS ccache wrapper
+        run: |
+          mkdir -p "$PWD/toolchain/ccache-bin"
+          ln -sf "$(command -v ccache)" "$PWD/toolchain/ccache-bin/clang"
+          ln -sf "$(command -v ccache)" "$PWD/toolchain/ccache-bin/clang++"
+          {
+            echo "CCACHE_BIN=$PWD/toolchain/ccache-bin"
+            echo "CCACHE_BASEDIR=$BUILD_ROOT"
+            echo "CCACHE_MAXSIZE=2.5G"
+          } >> "$GITHUB_ENV"
+          ccache -z
+
+      - name: Mount a short workspace path for Kbuild
+        run: |
+          sudo mkdir -p "$BUILD_ROOT"
+          sudo mount --bind "$GITHUB_WORKSPACE" "$BUILD_ROOT"
+
+      - name: Build ACK 6.18-lts Image and in-tree modules
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          set -euo pipefail
+          export PATH="$CCACHE_BIN:$PWD/toolchain/${CLANG_TAG}/bin:$HOME/.cargo/bin:$PATH"
+          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-
+          make -C ack-6.18-lts O="$PWD/out-kernel" rustavailable
+          make -C ack-6.18-lts O="$PWD/out-kernel" gki_defconfig m2381_lts.config
+          ./ack-6.18-lts/scripts/config --file out-kernel/.config -m CFG80211 -d ANDROID_BINDER_IPC_RUST
+          ./ack-6.18-lts/scripts/config --file out-kernel/.config -d KPM
+          make -C ack-6.18-lts O="$PWD/out-kernel" olddefconfig
+
+          grep -Fxq 'CONFIG_KSU=y' out-kernel/.config
+          grep -Fxq 'CONFIG_KSU_MANUAL_SU=y' out-kernel/.config
+          grep -Fxq 'CONFIG_HEADERS_INSTALL=y' out-kernel/.config
+          if grep -Eq '^CONFIG_KPM=y' out-kernel/.config; then
+            echo "KPM must remain disabled for this build" >&2
+            exit 1
+          fi
+          if grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|MANUAL_HOOK|MULTI_MANAGER_SUPPORT)' out-kernel/.config; then
+            echo "BakaSU-specific KSU options must not be present" >&2
+            exit 1
+          fi
+          grep -Fxq 'CONFIG_RUST=y' out-kernel/.config
+          grep -Fxq 'CONFIG_RUST_LTO_CLANG_THIN=y' out-kernel/.config
+          grep -Fxq 'CONFIG_AUTOFDO_CLANG=y' out-kernel/.config
+          grep -Fxq 'CONFIG_ASHMEM=y' out-kernel/.config
+          grep -Fxq 'CONFIG_ANDROID_BINDER_IPC=y' out-kernel/.config
+          grep -Fxq 'CONFIG_CFI_ICALL_NORMALIZE_INTEGERS=y' out-kernel/.config
+          grep -Fxq 'CONFIG_DEBUG_INFO_BTF=y' out-kernel/.config
+          grep -Fxq 'CONFIG_WERROR=y' out-kernel/.config
+
+          make -C ack-6.18-lts O="$PWD/out-kernel" \
+            INSTALL_HDR_PATH="$PWD/out-kernel/usr" headers_install
+          test -f out-kernel/usr/include/linux/unistd.h
+
+          make -C ack-6.18-lts O="$PWD/out-kernel" -j"$(nproc)" \
+            KSU_VERSION=35000 KSU_VERSION_FULL=v3.0.0 \
+            CLANG_MLGO_INLINER_MODEL=arm64-mixed \
+            'RUSTFLAGS_ashmem.o=-A unreachable_code' \
+            Image modules
+          make -C ack-6.18-lts O="$PWD/out-kernel" \
+            INSTALL_MOD_PATH="$PWD/stage-intree" INSTALL_MOD_STRIP=1 modules_install
+
+      - name: Build out-of-tree and standalone bridge modules
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          set -euo pipefail
+          export PATH="$CCACHE_BIN:$PWD/toolchain/${CLANG_TAG}/bin:$HOME/.cargo/bin:$PATH"
+          python3 gki-build/build.py build-modules \
+            --kernel-src ack-6.18-lts \
+            --kernel-out out-kernel \
+            --modules-src m2381-modules \
+            --extra-symvers "" \
+            --stage stage-outtree \
+            --clang-bin "" \
+            --jobs "$(nproc)"
+          ccache -s
+
+      - name: Record LTS build disk usage
+        run: df -h "$GITHUB_WORKSPACE"
+
+      - name: Check Kiwi and cfg80211 layouts
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          PAHOLE=/usr/bin/pahole bash gki-build/scripts/check-cfg80211-abi.sh \
+            out-kernel/net/wireless/cfg80211.ko \
+            out-kernel/m2381-external/qcom/opensource/wlan/qcacld-3.0/kiwi_v2.ko
+
+      - name: Package LTS AnyKernel3 zip
+        id: pack
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          set -euo pipefail
+          REL="$(cat out-kernel/include/config/kernel.release)"
+          OUT_ZIP="$PWD/out/meizu20-ak3-lts-${REL}-sukisu-afnetlink-full.zip"
+          ./gki-build/scripts/pack-ak3.sh \
+            --mode lts \
+            --kernel-image out-kernel/arch/arm64/boot/Image \
+            --kernel-release "$REL" \
+            --intree-stage stage-intree \
+            --outtree-stage stage-outtree \
+            --fastmod tools-bin/fastmod \
+            --ksud tools-bin/ksud \
+            --ak3-template AnyKernel3 \
+            --work-dir "$PWD/out-ak3-pack" \
+            --out-zip "$OUT_ZIP"
+          echo "release=$REL" >> "$GITHUB_OUTPUT"
+          echo "zip=$OUT_ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Check packaged LTS module dependencies and CRCs
+        working-directory: ${{ env.BUILD_ROOT }}
+        shell: bash
+        run: |
+          bash gki-build/scripts/check-ak3-modules.sh out-ak3-pack/vb/rd out-ak3-pack/payload-stage \
+            "${{ steps.pack.outputs.release }}" out-kernel/Module.symvers out-kernel
+
+      - name: Check LTS AK3 ZIP integrity and payload
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          python3 gki-build/scripts/check-ak3-zip.py "${{ steps.pack.outputs.zip }}" \
+            out-kernel/arch/arm64/boot/Image lts "${{ steps.pack.outputs.release }}"
+
+      - name: Check SukiSU identity and packaged ksud
+        working-directory: ${{ env.BUILD_ROOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="${{ steps.pack.outputs.zip }}"
+          if strings out-kernel/arch/arm64/boot/Image | grep -qi 'BakaSU'; then
+            echo "BakaSU string remains in the kernel image" >&2
+            exit 1
+          fi
+          if ! strings out-kernel/arch/arm64/boot/Image | grep -q 'com.sukisu.nova'; then
+            echo "SukiSU-Nova package marker missing from the kernel image" >&2
+            exit 1
+          fi
+          unzip -p "$ZIP" anykernel.sh | grep -Fq 'SukiSU-Nova'
+          if unzip -p "$ZIP" anykernel.sh | grep -qi 'BakaSU'; then
+            echo "BakaSU label remains in anykernel.sh" >&2
+            exit 1
+          fi
+          if unzip -p "$ZIP" anykernel.sh | grep -q 'KSUD_VERSION'; then
+            echo "Old ksud retention logic remains in anykernel.sh" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "${SUKISU_KSUD_SHA256}" "$(unzip -p "$ZIP" payload/ksud | sha256sum | awk '{print $1}')" \
+            | awk '$1 == $2 {ok=1} END {exit !ok}'
+
+      - name: Record build information
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          set -euo pipefail
+          {
+            echo "kernel_release=${{ steps.pack.outputs.release }}"
+            echo "ack_base_commit=${{ inputs.ack_ref }}"
+            echo "ack_prepared_commit=$(git -C ack-6.18-lts rev-parse HEAD)"
+            echo "modules_commit=${{ inputs.modules_ref }}"
+            echo "sukisu_commit=${{ inputs.sukisu_ref }}"
+            echo "sukisu_manager_file=${SUKISU_MANAGER_FILE}"
+            echo "sukisu_manager_sha256=${SUKISU_MANAGER_SHA256}"
+            echo "sukisu_ksud_sha256=${SUKISU_KSUD_SHA256}"
+            echo "zip_sha256=$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')"
+          } > "$PWD/out/BUILD-INFO.txt"
+          sha256sum "${{ steps.pack.outputs.zip }}" \
+            "tools-bin/${SUKISU_MANAGER_FILE}" > "$PWD/out/SHA256SUMS.txt"
+
+      - name: Upload LTS AK3 package and manager
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: meizu20-ak3-lts-sukisu-afnetlink
+          path: |
+            ${{ steps.pack.outputs.zip }}
+            tools-bin/${{ env.SUKISU_MANAGER_FILE }}
+            out/BUILD-INFO.txt
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Save LTS ccache
+        if: steps.lts-ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.lts-ccache.outputs.cache-primary-key }}

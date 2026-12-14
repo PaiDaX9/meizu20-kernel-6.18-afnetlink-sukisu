@@ -109,18 +109,17 @@ ui_print "  rollback: fastboot flash boot$SLOT $BACKUP_DIR/boot$SLOT.img (etc.)"
 ui_print " ";
 ui_print "=== [3/7] prepare ksud and the runtime hooks ===";
 KSUD=/data/adb/ksud;
-KSUD_VERSION=$("$KSUD" --version 2>/dev/null);
-if printf '%s\n' "$KSUD_VERSION" | grep -Eq 'uapi: 6([^[:digit:]]|$)'; then
-  ui_print "  kept $KSUD_VERSION";
-else
-  if [ -f "$KSUD" ]; then
-    cp -a "$KSUD" "$KSUD.bak-m2381-ak3" || abort "backup ksud failed";
-  fi;
-  cp "$AKHOME/payload/ksud" "$WORK/ksud" &&
-    chmod 0755 "$WORK/ksud" || abort "stage ksud failed";
-  chcon u:object_r:ksu_file:s0 "$WORK/ksud" 2>/dev/null || true;
-  mv -f "$WORK/ksud" "$KSUD" || abort "install ksud failed";
-  ui_print "  installed bundled ksud (uapi 6)";
+if [ -f "$KSUD" ]; then
+  cp -a "$KSUD" "$KSUD.bak-m2381-ak3" || abort "backup ksud failed";
+fi;
+cp "$AKHOME/payload/ksud" "$WORK/ksud" &&
+  chmod 0755 "$WORK/ksud" || abort "stage ksud failed";
+chcon u:object_r:ksu_file:s0 "$WORK/ksud" 2>/dev/null || true;
+mv -f "$WORK/ksud" "$KSUD" || abort "install ksud failed";
+ui_print "  installed bundled SukiSU-Nova ksud";
+if ! pm list packages 2>/dev/null | grep -q '^package:com\.sukisu\.nova$'; then
+  ui_print "  WARNING: the SukiSU-Nova manager is not installed.";
+  ui_print "  install the matching manager APK before rebooting.";
 fi;
 
 ui_print " ";
@@ -193,4 +192,3 @@ ui_print "    adb shell uname -r";
 ui_print "    adb shell su -c 'tail $PAYLOAD/load.log'";
 ui_print "    adb logcat -d -s m2381-loader";
 ui_print " ";
-

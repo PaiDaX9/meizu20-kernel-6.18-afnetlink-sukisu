@@ -1,44 +1,123 @@
-# android_kernel_meizu_m2381-gki-build
+# Meizu 20 (M2381) LTS AK3: SukiSU-Nova + AF_NETLINK repair
 
-Build orchestration and fast parallel module loader for **Meizu 20 (M2381 / SM8550)**. GitHub Actions builds separate **ACK 6.18 LTS** and **official Google GKI** AnyKernel3 packages. The LTS kernel and all its modules are built from source. Userspace tools are built with **Android NDK r29**.
+Private downstream of
+[`meizu20-m2381/android_kernel_meizu_m2381-gki-build`](https://github.com/meizu20-m2381/android_kernel_meizu_m2381-gki-build).
+This branch builds only the ACK 6.18-lts AK3 package.  It is based on the
+`meizu20-ak3-lts-6.18.67-4k-g0acdc4db7584-full.zip` package and keeps its
+Meizu 20 partition layout, device modules, fastmod loader and runtime payload
+layout.
 
-## Repository Layout
+## Changes in this downstream
 
-- `build.py`: Builds [`android_kernel_meizu_m2381-modules`](https://github.com/meizu20-m2381/android_kernel_meizu_m2381-modules) against ACK 6.18. The `fetch-gki` subcommand downloads the official GKI Image, build metadata, and signed modules from the same build.
-- `standalone/`: Source for out-of-tree bridge modules (`walt`, `dwc3`, `ufs`, `geni`, `drm_dp`, `soc_usb`, `ice`, `tmecom`, `panel_regulator`, `eusb2`, `host`).
-- `fastmod/`: Native ARM64 8-thread DAG `finit_module()` loader (~710 ms for 219 modules vs ~3.8 s serial `insmod`).
-- `runtime/`: Boot-time module loader scripts (`00-m2381-618-loader.sh`, `loader.sh`).
-- `configs/modules.load`: Ordered list of 219 runtime modules.
+- **Root manager**: BakaSU is removed from the kernel tree and replaced with
+  SukiSU-Nova `v3.0.0` (commit
+  `c60f21b9e00e35e898f8d21e0612465b76b9beec`), built into the kernel.
+- **Manager userspace**: the workflow bundles the official SukiSU-Nova
+  `v3.0.0` arm64 manager APK and its matching `ksud`.  The AK3 installer now
+  always replaces `/data/adb/ksud` instead of keeping an older UAPI-6 binary.
+- **SELinux / AF_NETLINK**: the ACK tree receives the Android 16 SELinux
+  netlink permission behavior for `RTM_GETLINK` and `RTM_GETNEIGH`:
+  `nlmsg_readpriv` and `nlmsg_getneigh` are restored, the policy config bits
+  are read and preserved when a policy is written, and the route socket
+  permission map is updated when the policy is loaded.
+- **Out of scope in this build**: KPM, SUSFS and root-hiding options are not
+  enabled.  `CONFIG_KPM=y` and the SukiSU SUSFS layer must be added in a
+  separate, individually validated change.
 
-## Quick Start
+Pinned inputs:
 
-Run the **ACK 6.18 LTS AK3 Package** or **Google GKI AK3 Package** workflow in GitHub Actions. To build out-of-tree modules against a local ACK 6.18 build directory, run:
+| Input | Revision |
+| --- | --- |
+| ACK 6.18-lts | `0acdc4db7584e1c5090d35e600c1101bef2f4a82` |
+| Out-of-tree modules | `b858dff4067627ce596551b78de7c3795ae8dc0a` |
+| SukiSU-Nova | `c60f21b9e00e35e898f8d21e0612465b76b9beec` (`v3.0.0`) |
+| AOSP SELinux reference | `android16-6.12` / `105b5745f1d771060aa9fb7f75821f69bb2298fd` |
 
-   ```sh
-   python3 build.py build-modules \
-     --kernel-src /path/to/ack-6.18 \
-     --kernel-out /path/to/out-gki \
-     --modules-src /path/to/android_kernel_meizu_m2381-modules \
-     --extra-symvers /path/to/intree-Module.symvers \
-     --stage /path/to/stage \
-     --clang-bin /path/to/clang/bin
-   ```
+The SELinux patch preserves the Android 16 permission ordering
+(`nlmsg_read`, `nlmsg_write`, `nlmsg_readpriv`, `nlmsg_getneigh`) and keeps
+the Android 17 xperm `nlmsg` permission after it for this Android 16 (API 36)
+userspace.  It is intentionally not a blind copy of a newer AOSP classmap.
 
-## Official Google GKI images
+## Building
 
-The Google GKI workflow targets Android 17 6.18 KMI 6 and defaults to Google build `17093686` (ACK `17b650a4e41b`, Linux 6.18.39). The official Image and its 16 signed modules are copied byte for byte. BakaSU and the device modules are built from source with the official ACK revision, configuration, and toolchain recorded for that Image. The build takes Meizu device sources from the LTS repository and links against the Google and device exports included in the ZIP. Both workflows compare the Kiwi and cfg80211 structure layouts and check packaged dependencies, symbol CRCs, and ZIP payload integrity before upload.
+The private repository is built only by GitHub Actions:
 
-Full AK3 packages require a nonempty UAPI 6 fallback binary via `--ksud`.
+1. Open **Actions → Build Meizu 20 LTS AK3 (SukiSU-Nova + AF_NETLINK)**.
+2. Run the workflow with its pinned defaults.
+3. Download the `meizu20-ak3-lts-sukisu-afnetlink` artifact.
 
-For manual LKM packaging, `scripts/pack-ak3.sh --mode gki` takes `--signed-dir` from the selected Google GKI build and `--ksuinit` and `--kernelsu-ko` from the current BakaSU build. `scripts/pack-init-boot.sh` uses those inputs with `prebuilt/init_boot-stock.img` to assemble the patched v4 image during packaging.
+The artifact contains:
 
-Install either AK3 ZIP from a fully booted, rooted Android system with `/data` checkpointing enabled. LTS uses `/data/adb/m2381_kernel_6.18lts` and Google GKI uses `/data/adb/m2381_kernel_6.18gki`. The installer verifies the incoming payload and replaces the directory for that mode after writing the images. After the new kernel boots and loads its runtime modules successfully, the boot-completed hook removes the retired `m2381_lts_payloads`, `m2381_gki61832` and `m2381_gki61865` payloads and their legacy copies. The other mode's new directory is retained.
+- the complete AK3 zip;
+- the matching SukiSU-Nova manager APK;
+- `BUILD-INFO.txt` with the exact source revisions and hashes;
+- `SHA256SUMS.txt` for the two files.
 
-The boot image sets `ro.boot.m2381_kernel` and `ro.boot.m2381_payload`. The post-fs-data hook uses the type to select the directory, then checks the manifest ID, full kernel release, and file hashes before loading modules. Check `load.log` in that directory. Rejections appear under the `m2381-loader` logcat tag. To roll back to a different payload, reinstall its complete matching ZIP or restore its matching runtime payload and hook along with the partition backups.
+The workflow:
 
-## Upstream Sources
+- applies `patches/0001-selinux-restore-android-netlink-permissions.patch`
+  to the pinned ACK tree;
+- removes `BakaSU/` and installs the SukiSU-Nova kernel under
+  `ack-6.18-lts/drivers/kernelsu`;
+- builds the kernel, in-tree modules and all out-of-tree Meizu 20 modules;
+- repacks boot, vendor_boot and init_boot, regenerates the runtime module
+  payload and validates the resulting AnyKernel3 zip.
 
-- Qualcomm/Meizu 6.18 bridge drivers (`standalone/{dwc3,ufs,geni,drm_dp,soc_usb,ice,tmecom,panel_regulator,eusb2,host}`): https://github.com/baizhi958216/android_kernel_meizu_m2391
-- WALT scheduler (`standalone/walt`): https://git.codelinaro.org/clo/la/kernel/qcom (`kernel.lnx.6.12.r70-rel`)
-- Out-of-tree modules: https://github.com/meizu20-m2381/android_kernel_meizu_m2381-modules
-- ACK 6.18-lts kernel: https://github.com/meizu20-m2381/android_kernel_meizu_m2381-ack-6.18-lts
+The ACK tree is committed inside the job so the generated kernel release does
+not carry a `-dirty` suffix.  The resulting release string is therefore the
+new downstream commit, not the upstream `0acdc4db7584` string.
+
+## Flashing and migration
+
+This package still requires a currently rooted, booted Android system for
+installation, just like the baseline AK3 package.
+
+Before flashing:
+
+1. Install the accompanying SukiSU-Nova manager APK
+   (`com.sukisu.nova`).
+2. Back up `/data/adb/ksu`, `/data/adb/modules` and any existing manager
+   data.
+3. Keep the manager APK and a fastboot-capable recovery path available.
+
+The AK3 updater backs up `boot`, `init_boot`, `vendor_boot` and `dtbo` to
+`/sdcard/m2381-ak3-backup-<timestamp>/`.  After rebooting, open the
+SukiSU-Nova manager, grant root, and check the runtime payload log at
+`/data/adb/m2381_kernel_6.18lts/load.log`.
+
+The installer warns if `com.sukisu.nova` is not installed, because a kernel
+compiled for SukiSU-Nova is not managed by the BakaSU manager.
+
+## Verification
+
+There is no local Linux build environment in the originating workspace; the
+authoritative build is the GitHub Actions run recorded in `BUILD-INFO.txt`.
+The workflow performs static checks on the kernel image, the package labels,
+the `ksud` hash and the module dependency/CRC data.  Real-device boot and
+Duck Detector checks still have to be performed by the device owner.
+
+Useful device checks:
+
+```sh
+adb shell getenforce
+adb shell uname -r
+adb shell su -c 'id'
+adb shell su -c 'tail /data/adb/m2381_kernel_6.18lts/load.log'
+```
+
+Re-run Duck Detector after boot and then again after granting root, so the
+policy-reload path is exercised.  The expected improvement is in the
+AF_NETLINK permission-boundary check.  Replacing BakaSU with SukiSU-Nova is
+not, by itself, a guarantee that the app will stop reporting a native-root
+trace.
+
+## Updating
+
+Keep the workflow inputs pinned.  When upstream changes are needed:
+
+1. update one input at a time;
+2. rebase the small patch in `patches/`;
+3. run the workflow and retain the last known-good artifact;
+4. only then move the pins and update this README.
+
+The upstream repository is not modified by this workflow.

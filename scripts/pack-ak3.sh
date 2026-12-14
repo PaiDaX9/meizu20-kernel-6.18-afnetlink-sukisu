@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package a complete "stock Flyme -> 6.18 (ACK LTS or Google Prebuilt GKI) + BakaSU" AnyKernel3 zip.
+# Package a complete "stock Flyme -> 6.18 (ACK LTS or Google Prebuilt GKI) + SukiSU-Nova" AnyKernel3 zip.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -273,10 +273,10 @@ install -m 0644 "$REPO_ROOT/prebuilt/dtbo.img" "$AK_DIR/images/dtbo.img"
 if [ "$MODE" = "gki" ]; then
   bash "$SCRIPT_DIR/pack-init-boot.sh" "$REPO_ROOT/prebuilt/init_boot-stock.img" \
     "$KSU_INIT" "$KSU_KO" "$AK_DIR/images/init_boot.img"
-  KERNEL_NAME="Google GKI + BakaSU LKM"
+  KERNEL_NAME="Google GKI + SukiSU-Nova LKM"
 else
   install -m 0644 "$REPO_ROOT/prebuilt/init_boot-stock.img" "$AK_DIR/images/init_boot.img"
-  KERNEL_NAME="ACK LTS + built-in BakaSU"
+  KERNEL_NAME="ACK LTS + built-in SukiSU-Nova"
 fi
 
 (
