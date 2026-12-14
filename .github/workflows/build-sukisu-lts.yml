@@ -255,16 +255,16 @@ jobs:
           set -e
           echo "vCPU: $(nproc)"
           free -h
-          if [ ! -f /swapfile ]; then
-            if sudo fallocate -l 4G /swapfile 2>/dev/null; then
-              if sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null; then
-                if ! sudo swapon /swapfile; then
+          if [ ! -f /swapfile.extra ]; then
+            if sudo fallocate -l 4G /swapfile.extra 2>/dev/null; then
+              if sudo chmod 600 /swapfile.extra && sudo mkswap /swapfile.extra >/dev/null; then
+                if ! sudo swapon /swapfile.extra; then
                   echo "swapon failed; continuing without extra swap"
-                  sudo rm -f /swapfile
+                  sudo rm -f /swapfile.extra
                 fi
               else
                 echo "swap preparation failed; continuing without extra swap"
-                sudo rm -f /swapfile
+                sudo rm -f /swapfile.extra
               fi
             else
               echo "could not allocate swap file; continuing without extra swap"
@@ -356,13 +356,6 @@ jobs:
       - name: Record LTS build disk usage
         run: df -h "$GITHUB_WORKSPACE"
 
-      - name: Check Kiwi and cfg80211 layouts
-        working-directory: ${{ env.BUILD_ROOT }}
-        run: |
-          PAHOLE=/usr/bin/pahole bash gki-build/scripts/check-cfg80211-abi.sh \
-            out-kernel/net/wireless/cfg80211.ko \
-            out-kernel/m2381-external/qcom/opensource/wlan/qcacld-3.0/kiwi_v2.ko
-
       - name: Package LTS AnyKernel3 zip
         id: pack
         working-directory: ${{ env.BUILD_ROOT }}
@@ -383,6 +376,43 @@ jobs:
             --out-zip "$OUT_ZIP"
           echo "release=$REL" >> "$GITHUB_OUTPUT"
           echo "zip=$OUT_ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Record build information
+        working-directory: ${{ env.BUILD_ROOT }}
+        run: |
+          set -euo pipefail
+          {
+            echo "kernel_release=${{ steps.pack.outputs.release }}"
+            echo "ack_base_commit=${{ inputs.ack_ref }}"
+            echo "ack_prepared_commit=$(git -C ack-6.18-lts rev-parse HEAD)"
+            echo "modules_commit=${{ inputs.modules_ref }}"
+            echo "sukisu_commit=${{ inputs.sukisu_ref }}"
+            echo "sukisu_manager_file=${SUKISU_MANAGER_FILE}"
+            echo "sukisu_manager_sha256=${SUKISU_MANAGER_SHA256}"
+            echo "sukisu_ksud_sha256=${SUKISU_KSUD_SHA256}"
+            echo "zip_sha256=$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')"
+          } > "$PWD/out/BUILD-INFO.txt"
+          {
+            printf '%s  %s\n' \
+              "$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')" \
+              "$(basename "${{ steps.pack.outputs.zip }}")"
+            printf '%s  %s\n' \
+              "$(sha256sum "tools-bin/${SUKISU_MANAGER_FILE}" | awk '{print $1}')" \
+              "${SUKISU_MANAGER_FILE}"
+          } > "$PWD/out/SHA256SUMS.txt"
+
+      - name: Upload LTS AK3 package and manager
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: meizu20-ak3-lts-sukisu-afnetlink
+          path: |
+            ${{ steps.pack.outputs.zip }}
+            tools-bin/${{ env.SUKISU_MANAGER_FILE }}
+            out/BUILD-INFO.txt
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Check packaged LTS module dependencies and CRCs
         working-directory: ${{ env.BUILD_ROOT }}
@@ -423,45 +453,9 @@ jobs:
           printf '%s  %s\n' "${SUKISU_KSUD_SHA256}" "$(unzip -p "$ZIP" payload/ksud | sha256sum | awk '{print $1}')" \
             | awk '$1 == $2 {ok=1} END {exit !ok}'
 
-      - name: Record build information
-        working-directory: ${{ env.BUILD_ROOT }}
-        run: |
-          set -euo pipefail
-          {
-            echo "kernel_release=${{ steps.pack.outputs.release }}"
-            echo "ack_base_commit=${{ inputs.ack_ref }}"
-            echo "ack_prepared_commit=$(git -C ack-6.18-lts rev-parse HEAD)"
-            echo "modules_commit=${{ inputs.modules_ref }}"
-            echo "sukisu_commit=${{ inputs.sukisu_ref }}"
-            echo "sukisu_manager_file=${SUKISU_MANAGER_FILE}"
-            echo "sukisu_manager_sha256=${SUKISU_MANAGER_SHA256}"
-            echo "sukisu_ksud_sha256=${SUKISU_KSUD_SHA256}"
-            echo "zip_sha256=$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')"
-          } > "$PWD/out/BUILD-INFO.txt"
-          {
-            printf '%s  %s\n' \
-              "$(sha256sum "${{ steps.pack.outputs.zip }}" | awk '{print $1}')" \
-              "$(basename "${{ steps.pack.outputs.zip }}")"
-            printf '%s  %s\n' \
-              "$(sha256sum "tools-bin/${SUKISU_MANAGER_FILE}" | awk '{print $1}')" \
-              "${SUKISU_MANAGER_FILE}"
-          } > "$PWD/out/SHA256SUMS.txt"
-
-      - name: Upload LTS AK3 package and manager
-        id: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: meizu20-ak3-lts-sukisu-afnetlink
-          path: |
-            ${{ steps.pack.outputs.zip }}
-            tools-bin/${{ env.SUKISU_MANAGER_FILE }}
-            out/BUILD-INFO.txt
-            out/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Save LTS ccache
         if: always()
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache

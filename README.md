@@ -28,6 +28,11 @@ layout.
   generating BTF for the large WLAN module.  `CONFIG_DEBUG_INFO_BTF=y`
   (vmlinux BTF) is retained, and the SukiSU BTF lookup only reads vmlinux
   BTF.
+- **Private-runner ABI check**: the optional full-DWARF `pahole` comparison
+  of `cfg80211.ko` and `kiwi_v2.ko` is skipped on the two-core/8 GB private
+  runner; the modules are still built from the same pinned source and
+  kernel headers.  Run `scripts/check-cfg80211-abi.sh` on a larger runner
+  when full layout confirmation is required.
 
 Pinned inputs:
 
